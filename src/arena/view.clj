@@ -53,6 +53,23 @@
       (box g c (- u 15) (- v 22) (quot (* 30 hp) (if hero 100 50)) 3)
       (when-not hero (label g white 10 (- u 10) (+ v 28) (str/upper-case id))))))
 
+(defn stats-panel [^Graphics2D g {:keys [shots hits kills damage-dealt damage-taken]}]
+  (let [accuracy (if (pos? shots) (int (Math/round (* 100.0 (/ hits shots)))) 0)
+        rows [["ВЫСТРЕЛЫ" shots]
+              ["ПОПАДАНИЯ" hits]
+              ["ТОЧНОСТЬ" (str accuracy "%")]
+              ["УНИЧТОЖЕНО БОТОВ" kills]
+              ["НАНЕСЕНО УРОНА" damage-dealt]
+              ["ПОЛУЧЕНО УРОНА" damage-taken]]]
+    (.setColor g (Color. 6 13 21 238)) (.fillRoundRect g 265 174 390 390 14 14)
+    (box g mint 265 174 390 4)
+    (center g mint 21 216 "СТАТИСТИКА МАТЧА")
+    (doseq [[i [caption value]] (map-indexed vector rows)
+            :let [y (+ 258 (* i 43))]]
+      (label g muted 13 300 y caption)
+      (label g white 18 570 y value))
+    (center g muted 11 535 "TAB  /  ЗАКРЫТЬ")))
+
 (defn draw [^Graphics2D g {:keys [rows phase wins losses players online aim beams log]} now]
   (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
   (box g ink 0 0 920 752)
@@ -91,4 +108,5 @@
               (cond (< online 4) "Проверьте запуск SWI-Prolog в терминале"
                     (= phase "paused") "P    /    Продолжить"
                     match "ПРОБЕЛ    /    Новый матч"
-                    :else "ПРОБЕЛ    /    Начать раунд")))))
+                    :else "ПРОБЕЛ    /    Начать раунд")))
+    (when stats-visible (stats-panel g (or stats {})))))
