@@ -19,12 +19,41 @@
     (case kind
       "map" (assoc s :rows (str/split a #"/"))
       "online" (assoc s :online (parse-long a))
-      "state" (assoc s :phase a :wins (parse-long b) :losses (parse-long c)
-                     :players (mapv (fn [[id x y h]] [id (parse-long x) (parse-long y) (parse-long h)])
-                                    (partition 4 more)))
-      "beam" (let [[u v hit] more]
-               (update s :beams #(conj (vec (take-last 6 %))
-                                       [now a (parse-long b) (parse-long c) (parse-long u) (parse-long v) hit])))
+      "state" (let [wins (parse-long b)
+                    losses (parse-long c)
+                    players (mapv (fn [[id x y h]] [id (parse-long x) (parse-long y) (parse-long h)])
+                                  (partition 4 more))
+                    new-match? (and (= "live" a)
+                                    (= 3 (max (or (:wins s) 0) (or (:losses s) 0)))
+                                    (zero? wins) (zero? losses))]
+                (assoc s :phase a :wins wins :losses losses :players players
+                       :stats (if new-match? empty-stats (or (:stats s) empty-stats))))
+      "beam" (let [[u v hit] more
+                   players (:players s)
+                   target-hp (some (fn [[id _ _ hp]] (when (= id hit) hp)) players)
+                   shooter-hp (some (fn [[id _ _ hp]] (when (= id "you") hp)) players)
+                   player-shot? (= a "you")
+                   successful-hit? (and player-shot? (not= hit "-"))
+                   damage (if player-shot? 25 12)
+                   stats (or (:stats s) empty-stats)
+                   stats (cond
+                           player-shot?
+                           (-> stats
+                               (update :shots inc)
+                               (cond-> successful-hit?
+                                 (update :hits inc)
+                                 (update :damage-dealt + (min damage (or target-hp 0)))
+                                 (and successful-hit? (<= (or target-hp 0) damage) (pos? (or target-hp 0)))
+                                 (update :kills inc)))
+
+                           (= hit "you")
+                           (update stats :damage-taken + (min damage (or shooter-hp 0)))
+
+                           :else stats)]
+               (-> s
+                   (assoc :stats stats)
+                   (update :beams #(conj (vec (take-last 6 %))
+                                         [now a (parse-long b) (parse-long c) (parse-long u) (parse-long v) hit]))))
       "chat" (note s (str a " · " (str/join " " (concat [b c] more))))
       "error" (note s (subs line 6))
       s)))
@@ -34,7 +63,7 @@
 (defn controls [socket scale]
   (let [in (net/reader socket) out (net/writer socket)
         send! #(.println out (str %))
-        state (volatile! {:online 0 :wins 0 :losses 0 :aim [460 375] :log ["Enter · Введите команду, например «скажи кто здесь»"] :keys []})
+        state (volatile! {:online 0 :wins 0 :losses 0 :aim [460 375] :stats empty-stats :stats-visible false :log ["Enter · Введите команду, например «скажи кто здесь»"] :keys []})
         field (JTextField.)
         panel (proxy [JPanel] []
                 (paintComponent [g]
