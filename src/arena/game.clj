@@ -64,7 +64,7 @@
 (defn parse-command [line]
   (let [s (-> line str/trim str/lower-case (str/replace #"[.!?]+$" ""))]
     (or ({"начать раунд" [:start] "покажи карту" [:map] "покажи состояние" [:look]
-          "поставь на паузу" [:pause] "продолжить игру" [:resume]} s)
+          "поставь на паузу" [:pause] "продолжить игру" [:resume]
           "помощь" [:help] "help" [:help]} s)
         (when-let [[_ d] (re-matches #"(?:иди|шагни) (вверх|вниз|влево|вправо)" s)]
           [:move (directions d)])
@@ -82,7 +82,7 @@
       [s [(str "chat " id " Команды: начать раунд; иди вверх/вниз/влево/вправо; "
                "стреляй в X Y; покажи карту; покажи состояние; "
                "поставь на паузу; продолжить игру. Управление: WASD, ЛКМ — огонь, "
-               "P — пауза, пробел — новый раунд.")]]
+               "P — пауза, TAB — статистика, пробел — новый раунд.")]]
       (and human (= op :start) (#{"ready" "won" "lost"} phase))
       [(merge (if (= 3 (max wins losses)) initial s)
               {:actors spawn :phase "live" :timers {}}) []]
