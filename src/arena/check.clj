@@ -7,6 +7,8 @@
 (defn play [s cmd t] (first (g/step s "you" (g/parse-command cmd) t)))
 (deftest rules
   (is (= live (play g/initial "Начать раунд!" 1)))
+  (is (= ["chat you Команды: начать раунд; иди вверх/вниз/влево/вправо; стреляй в X Y; покажи карту; покажи состояние; поставь на паузу; продолжить игру. Управление: WASD, ЛКМ — огонь, P — пауза, TAB — статистика, пробел — новый раунд."]
+         (second (g/step g/initial "you" (g/parse-command "помощь") 1))))
   (is (= live (play live "стреляй в 99 99" 1)))
   (is (= live (play live "иди в никуда" 1)))
   (let [left (play live "иди влево" 1)]
@@ -24,6 +26,20 @@
     (is (= shot (play shot "стреляй в 4 7" 15)))
     (is (= ["won" 3] ((juxt :phase :wins) won)))
     (is (= live (play won "начать раунд" 300)))))
+
+
+(deftest match-statistics
+  (let [players [["you" 2 7 100] ["fox" 20 2 50] ["ivy" 20 7 25] ["max" 20 12 0]]
+        base {:wins 0 :losses 0 :players players :stats app/empty-stats}
+        shot (app/receive base "beam you 2 7 20 7 ivy" 10)
+        stats (:stats shot)
+        next-state (app/receive shot "state live 0 0 you 2 7 100 fox 20 2 50 ivy 20 7 0 max 20 12 0" 11)
+        incoming (app/receive next-state "beam fox 20 2 2 7 you" 12)]
+    (is (= {:shots 1 :hits 1 :kills 1 :damage-dealt 25 :damage-taken 0} stats))
+    (is (= 12 (get-in incoming [:stats :damage-taken])))
+    (is (= 0 (get-in (app/receive (assoc base :wins 3)
+                                  "state live 0 0 you 2 7 100 fox 20 2 50 ivy 20 7 50 max 20 12 50" 13)
+                      [:stats :shots])))))
 
 (defn until [in pred]
   (let [limit (+ 18000 (System/currentTimeMillis))]
