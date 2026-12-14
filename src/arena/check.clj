@@ -1,0 +1,63 @@
+(ns arena.check
+  (:require [arena.main :as app] [arena.game :as g] [arena.server :as net]
+            [arena.view :as view] [clojure.test :refer :all])
+  (:import [java.net Socket] [java.awt.image BufferedImage]))
+
+(def live (assoc g/initial :phase "live"))
+(defn play [s cmd t] (first (g/step s "you" (g/parse-command cmd) t)))
+(deftest rules
+  (is (= live (play g/initial "Начать раунд!" 1)))
+  (is (= live (play live "стреляй в 99 99" 1)))
+  (is (= live (play live "иди в никуда" 1)))
+  (let [left (play live "иди влево" 1)]
+    (is (= [1 7 100] (get-in left [:actors "you"])))
+    (is (= left (play left "иди вправо" 20)))
+    (is (= left (play left "иди влево" 300))))
+  (let [paused (play live "поставь на паузу" 10)]
+    (is (= paused (play paused "иди вверх" 300)))
+    (is (= live (play paused "продолжить игру" 400))))
+  (is (= 50 (get-in (play live "стреляй в 20 7" 10) [:actors "ivy" 2])))
+  (let [s (assoc live :wins 2 :actors {"you" [2 7 100] "ivy" [4 7 50] "max" [5 7 0] "fox" [6 7 0]})
+        shot (play s "стреляй в 4 7" 10)
+        won (play shot "стреляй в 4 7" 250)]
+    (is (= 25 (get-in shot [:actors "ivy" 2])))
+    (is (= shot (play shot "стреляй в 4 7" 15)))
+    (is (= ["won" 3] ((juxt :phase :wins) won)))
+    (is (= live (play won "начать раунд" 300)))))
+
+(defn until [in pred]
+  (let [limit (+ 18000 (System/currentTimeMillis))]
+    (loop [s {:aim [500 400] :online 0 :log []}]
+      (when (> (System/currentTimeMillis) limit) (throw (ex-info "timeout" s)))
+      (let [line (.readLine in)
+            next-s (app/receive s line (System/currentTimeMillis))]
+        (if (pred next-s) next-s (recur next-s))))))
+
+(deftest real-match
+  (let [{:keys [listener port world]} (net/start 0)
+        ps (app/bots port)]
+    (try
+      (with-open [socket (Socket. "127.0.0.1" port)]
+        (.setSoTimeout socket 6000)
+        (let [out (net/writer socket) in (net/reader socket)]
+          (.println out "я you")
+          (let [ready (until in #(= 4 (:online %)))
+                image (BufferedImage. 920 752 BufferedImage/TYPE_INT_RGB)]
+            (is (= g/board (:rows ready)))
+            (view/draw (.createGraphics image) ready 0)
+            (is (not= (.getRGB image 0 0) (.getRGB image 100 376))))
+          (.println out "скажи кто здесь")
+          (is (= 3 (count (set (:log (until in #(and (= 3 (count (:log %)))
+                                                      (every? (fn [s] (.contains s "на связи")) (:log %)))))))))
+          (.println out "начать раунд")
+          (let [end (until in #(= "lost" (:phase %)))]
+            (is (= 1 (:losses end)))
+            (is (every? #(not= (g/spawn %) (get-in @world [:actors %])) (rest g/ids))))
+          (.println out "начать раунд")
+          (is (= 100 (last (first (:players (until in #(= "live" (:phase %))))))))))
+      (finally (doseq [p ps] (.destroy p)) (.close listener)))))
+
+(defn -main [& _]
+  (let [{:keys [error fail]} (run-tests 'arena.check)]
+    (shutdown-agents)
+    (System/exit (if (zero? (+ error fail)) 0 1))))
