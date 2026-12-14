@@ -7,6 +7,8 @@
 (defn play [s cmd t] (first (g/step s "you" (g/parse-command cmd) t)))
 (deftest rules
   (is (= live (play g/initial "Начать раунд!" 1)))
+  (is (= ["chat you Команды: начать раунд; иди вверх/вниз/влево/вправо; стреляй в X Y; покажи карту; покажи состояние; поставь на паузу; продолжить игру. Управление: WASD, ЛКМ — огонь, P — пауза, пробел — новый раунд."]
+         (second (g/step g/initial "you" (g/parse-command "помощь") 1))))
   (is (= live (play live "стреляй в 99 99" 1)))
   (is (= live (play live "иди в никуда" 1)))
   (let [left (play live "иди влево" 1)]
@@ -61,3 +63,4 @@
   (let [{:keys [error fail]} (run-tests 'arena.check)]
     (shutdown-agents)
     (System/exit (if (zero? (+ error fail)) 0 1))))
+
