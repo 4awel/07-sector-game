@@ -35,7 +35,9 @@ free(Me,X,Y) :- tile(X,Y), \+ (actor(Id,X,Y,H),H>0,Id\=Me).
 role("fox", flanker).
 role("ivy", sniper).
 role("max", cover_guard).
-role(_, flanker).
+role_label(flanker, "фланг").
+role_label(sniper, "снайпер").
+role_label(cover_guard, "защита").
 
 % Количество соседних клеток, не являющихся проходимым полом (стены/края карты).
 wall_neighbors(X, Y, Walls) :-
@@ -60,14 +62,14 @@ cell_penalty(Role, Me, X, Y, U, V, Penalty) :-
         Penalty is Exposed * 14 - Walls * 4 + (Dist // 3)
     ).
 
-% Выбор лучшего соседнего шага с учётом роли и наличия пути до игрока.
+% Сначала минимизируем оставшийся путь. Роль выбирает между равными путями.
 best_step(Me, X, Y, U, V, MoveDir) :-
     role(Me, Role),
-    findall(Score-D,
+    findall(key(Steps,Score)-D,
             ( direction(D, DX, DY),
               NX is X + DX, NY is Y + DY,
               free(Me, NX, NY),
-              once(plan(Me, NX, NY, U, V, _)),
+              once(route(Me, NX, NY, U, V, _, Steps)),
               cell_penalty(Role, Me, NX, NY, U, V, Score)
             ),
             Candidates),
@@ -91,18 +93,20 @@ lane(Me,X,Y,U,V) :-
 
 % Unit-cost BFS. Each node carries the first command on its shortest path.
 plan(Me,X,Y,U,V,Action) :-
-    bfs([node(X,Y,shoot)],[X-Y],Me,U,V,Action).
-bfs([node(X,Y,First)|Rest],Seen,Me,U,V,Action) :-
-    ( lane(Me,X,Y,U,V) -> Action=First
-    ; findall(node(A,B,F),
+    route(Me,X,Y,U,V,Action,_).
+route(Me,X,Y,U,V,Action,Steps) :-
+    bfs([node(X,Y,shoot,0)],[X-Y],Me,U,V,Action,Steps).
+bfs([node(X,Y,First,N)|Rest],Seen,Me,U,V,Action,Steps) :-
+    ( lane(Me,X,Y,U,V) -> Action=First, Steps=N
+    ; Next is N+1,
+      findall(node(A,B,F,Next),
           (direction(D,DX,DY), A is X+DX,B is Y+DY,free(Me,A,B),
            \+ memberchk(A-B,Seen),(First==shoot -> F=move(D) ; F=First)),New),
-      findall(A-B,member(node(A,B,_),New),Keys),
+      findall(A-B,member(node(A,B,_,_),New),Keys),
       append(Keys,Seen,Visited),append(Rest,New,Queue),
-      bfs(Queue,Visited,Me,U,V,Action)
+      bfs(Queue,Visited,Me,U,V,Action,Steps)
     ).
-
-send_line(Out,Text) :- format(Out,'~s~n',[Text]),flush_output(Out).
+    send_line(Out,Text) :- format(Out,'~s~n',[Text]),flush_output(Out).
 act(Me,Out) :-
     phase("live"),actor(Me,X,Y,H),H>0,actor("you",U,V,HP),HP>0,
     act_by_role(Me,X,Y,U,V,Action),
@@ -117,11 +121,11 @@ handle(Msg,Me,Out,_) :-
     Msg\=turn, remember(Msg),
     ( Msg = chat("you", ["кто", "здесь"]) ->
         role(Me, Role),
-        format(string(Reply), 'скажи ~s (~w) на связи', [Me, Role]),
+        role_label(Role, Label),
+        format(string(Reply), 'скажи ~s на связи', [Label]),
         send_line(Out, Reply)
     ; Msg = chat("you", ["в", "атаку"]) ->
-        format(string(Reply), 'скажи ~s понял, иду в атаку', [Me]),
-        send_line(Out, Reply)
+        send_line(Out, "скажи иду в атаку")
     ; true
     ).
 
@@ -139,38 +143,3 @@ main([Name,PortAtom]) :-
     set_stream(In,encoding(utf8)),set_stream(Out,encoding(utf8)),
     format(Out,'я ~s~n',[Me]),send_line(Out,"покажи состояние"),
     listen_loop(In,Out,Me,Delay).
-```[cite: 1]
-
----
-
-### `bot_test.pl`
-
-```prolog
-:- encoding(utf8).
-:- consult('bot.pl').
-:- begin_tests(arena).
-test(chat) :-
-    once(phrase(message(M),["chat","you","кто","здесь"])),
-    remember(M),heard("you",["кто","здесь"]).
-test(state) :-
-    split_string("state live 1 2 you 1 3 88 fox 4 2 50 ivy 7 9 0 max 2 2 25"," ","",Ts),
-    phrase(message(M),Ts),remember(M),actor("you",1,3,88),score(1,2),phase("live").
-test(bad_state,[fail]) :- phrase(message(_),["state","live","1"]).
-setup_maze :-
-    remember(map(["#####","#.#.#","#...#","#####"])),
-    remember(state("live",0,0,[p("fox",1,1,50),p("you",3,1,100)])).
-test(detour,[setup(setup_maze)]) :- once(plan("fox",1,1,3,1,move("вниз"))).
-test(open_lane,[setup(setup_maze)]) :- once(plan("fox",3,2,3,1,shoot)).
-test(blocked,[setup(setup_maze),fail]) :-
-    remember(state("live",0,0,[p("fox",1,1,50),p("you",3,1,100),p("ivy",1,2,50)])),
-    plan("fox",1,1,3,1,_).
-test(wall_neighbors_count,[setup(setup_maze)]) :-
-    wall_neighbors(1,1,2).
-test(role_assignment) :-
-    role("fox",flanker),
-    role("ivy",sniper),
-    role("max",cover_guard).
-test(role_action_shoot,[setup(setup_maze)]) :-
-    once(act_by_role("fox",3,2,3,1,shoot)).
-:- end_tests(arena).
-```[cite: 2]
