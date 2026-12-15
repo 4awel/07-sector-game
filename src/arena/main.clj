@@ -8,12 +8,18 @@
 (defn bots [port]
   (mapv (fn [id]
           (let [p (.start (.inheritIO (ProcessBuilder.
-                                      ^java.util.List ["swipl" "-q" "-s" "bot.pl" "--" id (str port)])))]
+                                       ^java.util.List ["swipl" "-q" "-s" "bot.pl" "--" id (str port)])))]
             (.addShutdownHook (Runtime/getRuntime) (Thread. ^Runnable #(.destroy p)))
             p))
         ["fox" "ivy" "max"]))
 
 (defn note [s msg] (update s :log #(vec (take-last 3 (conj % msg)))))
+(def empty-stats
+  {:shots 0
+   :hits 0
+   :kills 0
+   :damage-dealt 0
+   :damage-taken 0})
 (defn receive [s line now]
   (let [[kind a b c & more] (str/split line #" ")]
     (case kind
@@ -42,8 +48,11 @@
                                (update :shots inc)
                                (cond-> successful-hit?
                                  (update :hits inc)
+                                 successful-hit?
                                  (update :damage-dealt + (min damage (or target-hp 0)))
-                                 (and successful-hit? (<= (or target-hp 0) damage) (pos? (or target-hp 0)))
+                                 (and successful-hit?
+                                      (<= (or target-hp 0) damage)
+                                      (pos? (or target-hp 0)))
                                  (update :kills inc)))
 
                            (= hit "you")
@@ -94,28 +103,28 @@
       (.addFocusListener (proxy [FocusAdapter] []
                            (focusLost [_] (vswap! state assoc :keys [] :held false))))
       (.addKeyListener
-        (proxy [KeyAdapter] []
-          (keyPressed [e]
-            (let [k (.getKeyCode e)]
-              (when-not (some #{k} (:keys @state))
-                (vswap! state update :keys conj k)
-                (case k
-                  32 (send! "начать раунд")
-                  80 (send! (if (= "paused" (:phase @state)) "продолжить игру" "поставь на паузу"))
-                  10 (.requestFocusInWindow field)
-                  nil))))
-          (keyReleased [e]
-            (vswap! state update :keys #(vec (remove #{(.getKeyCode e)} %)))))))
+       (proxy [KeyAdapter] []
+         (keyPressed [e]
+           (let [k (.getKeyCode e)]
+             (when-not (some #{k} (:keys @state))
+               (vswap! state update :keys conj k)
+               (case k
+                 32 (send! "начать раунд")
+                 80 (send! (if (= "paused" (:phase @state)) "продолжить игру" "поставь на паузу"))
+                 10 (.requestFocusInWindow field)
+                 nil))))
+         (keyReleased [e]
+           (vswap! state update :keys #(vec (remove #{(.getKeyCode e)} %)))))))
     (doto field
       (.setBackground (view/color "192633")) (.setForeground (view/color view/white))
       (.setCaretColor (view/color view/mint))
       (.setBorder (BorderFactory/createEmptyBorder 8 24 8 20))
       (.setFont (Font. "SansSerif" Font/PLAIN 15))
       (.addActionListener
-        (action (fn []
-                  (let [cmd (.getText field)]
-                    (when-not (str/blank? cmd) (send! cmd))
-                    (.setText field "") (.requestFocusInWindow panel))))))
+       (action (fn []
+                 (let [cmd (.getText field)]
+                   (when-not (str/blank? cmd) (send! cmd))
+                   (.setText field "") (.requestFocusInWindow panel))))))
     (send! "я you")
     (future
       (try (doseq [line (line-seq in)]
@@ -129,8 +138,8 @@
         scale (min 1.0 (/ (- (.height bounds) 84) 752.0) (/ (- (.width bounds) 20) 920.0))
         [panel field timer] (controls socket scale)]
     (doto frame (.setDefaultCloseOperation JFrame/EXIT_ON_CLOSE)
-      (.add panel BorderLayout/CENTER) (.add field BorderLayout/SOUTH)
-      (.setResizable false) (.pack) (.setLocationRelativeTo nil) (.setVisible true))
+          (.add panel BorderLayout/CENTER) (.add field BorderLayout/SOUTH)
+          (.setResizable false) (.pack) (.setLocationRelativeTo nil) (.setVisible true))
     (.requestFocusInWindow panel)
     (.start timer)))
 
