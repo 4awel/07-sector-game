@@ -70,7 +70,7 @@
       (label g white 18 570 y value))
     (center g muted 11 535 "TAB  /  ЗАКРЫТЬ")))
 
-(defn draw [^Graphics2D g {:keys [rows phase wins losses players online aim beams log]} now]
+(defn draw [^Graphics2D g {:keys [rows phase wins losses players online aim beams log stats stats-visible]} now]
   (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
   (box g ink 0 0 920 752)
   (terrain g rows)
