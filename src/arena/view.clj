@@ -1,94 +1,133 @@
 (ns arena.view
-  (:require [clojure.string :as str])
-  (:import [java.awt Color Font BasicStroke RenderingHints Graphics2D]))
+  (:require [arena.game :as game] [clojure.string :as str])
+  (:import [arena Renderer] [java.awt Color Font BasicStroke RenderingHints Graphics2D GradientPaint]))
 
-(def mint "57F5C2")
-(def red "FF7065")
-(def white "F4F4ED")
-(def muted "A0B1BB")
+(def mint "62F8D0")
+(def red "FF775E")
+(def white "FFF6E5")
+(def muted "A6B7C7")
 (def ink "0C131B")
 (defn color [hex] (Color. (Integer/parseInt hex 16)))
 (defn box [^Graphics2D g c x y w h]
-  (.setColor g (color c)) (.fillRect g x y w h))
-(defn circle [^Graphics2D g c x y r]
-  (.setColor g (color c)) (.fillOval g (- x r) (- y r) (* 2 r) (* 2 r)))
+  (.setColor g (if (string? c) (color c) c)) (.fillRect g x y w h))
 (defn label [^Graphics2D g c size x y s]
   (.setColor g (color c)) (.setFont g (Font. "SansSerif" Font/BOLD size))
   (.drawString g (str s) (int x) (int y)))
 (defn center [g c size y s]
   (let [font (Font. "SansSerif" Font/BOLD size)]
-    (label g c size (- 460 (quot (.stringWidth (.getFontMetrics g font) s) 2)) y s)))
-
-(defn terrain [g rows]
+    (label g c size (- 480 (quot (.stringWidth (.getFontMetrics g font) s) 2)) y s)))
+(def glass (Color. 7 12 27 211))
+(def engine (delay (Renderer.)))
+(defn radar [^Graphics2D g rows players [x y] yaw]
+  (box g glass 20 20 150 102)
   (doseq [[j row] (map-indexed vector rows) [i tile] (map-indexed vector row)
-          :let [x (* i 40) y (+ 76 (* j 40))]]
-    (cond
-      (= tile \.) (box g (if (even? (+ i j)) "202E39" "212F3A") x y 39 39)
-      (or (#{0 22} i) (#{0 14} j))
-      (do (box g "18212B" x y 39 39)
-          (box g "344552" (+ x 16) (+ y 18) 8 3))
-      :else
-      (do (box g "101921" x y 40 40)
-          (box g "405461" (+ x 1) y 38 35)
-          (box g "637985" (+ x 1) y 38 3)
-          (box g "334652" (+ x 5) (+ y 6) 30 25)
-          (doseq [n [9 15 21]] (box g "465B67" (+ x 9) (+ y n) 22 3))
-          (box g "F3BC69" (+ x 29) (+ y 30) 6 3))))
-  (doseq [[x y name] [[64 190 "A"] [732 534 "B"]]]
-    (label g "3B515E" 46 x y name)))
+          :when (= tile \#)]
+    (box g "536078" (+ 26 (* 6 i)) (+ 26 (* 6 j)) 6 6))
+  (doseq [[_ a b hp] (rest players) :when (pos? hp)]
+    (box g red (+ 26 (* 6 a)) (+ 26 (* 6 b)) 6 6))
+  (let [p (.create g)]
+    (.translate p (double (+ 29 (* 6 x))) (double (+ 29 (* 6 y))))
+    (.rotate p (double yaw)) (.setColor p (color mint))
+    (.fillPolygon p (int-array [8 -5 -2 -5]) (int-array [0 -5 0 5]) 4)
+    (.dispose p)))
 
-(defn px [x] (+ 20 (* 40 x)))
-(defn py [y] (+ 96 (* 40 y)))
-(defn avatar [g [id x y hp] aim]
-  (let [hero (= id "you") c (if hero mint red) u (px x) v (py y)
-        [a b] aim angle (Math/atan2 (- b v) (- a u))]
-    (when (pos? hp)
-      (circle g ink u (+ v 3) 17)
-      (circle g c u v 15)
-      (circle g ink u v 11)
-      (circle g c u v 8)
-      (box g ink (- u 6) (- v 3) 12 5)
-      (circle g white (+ u (int (* 13 (Math/cos angle)))) (+ v (int (* 13 (Math/sin angle)))) 4)
-      (box g ink (- u 16) (- v 23) 32 5)
-      (box g c (- u 15) (- v 22) (quot (* 30 hp) (if hero 100 50)) 3)
-      (when-not hero (label g white 10 (- u 10) (+ v 28) (str/upper-case id))))))
+(defn scene [g {:keys [rows players yaw pitch pos beams gear moving]} now]
+  (let [[_ x y] (first players) [a b] (or pos [x y])
+        shot (fn [id] (some #(when (= id (second %)) (- now (first %))) (reverse beams)))
+        age (or (shot "you") 9999)
+        bots (for [[id u v hp] (rest players) :when (pos? hp)]
+               [u v ({"fox" 0xff483a "ivy" 0xff285e "max" 0xff872d} id)
+                (* 0.035 (Math/sin (+ u (/ now 105.0)))) (if (< (or (shot id) 9999) 90) 1 0)])
+        reload (- (:reload gear 0) now)
+        image (.render ^Renderer @engine (into-array String rows)
+                       a b yaw pitch (double-array (mapcat identity bots)) (:slot gear 1)
+                       (* 0.042 (max 0.0 (- 1.0 (/ age 115.0))))
+                       (if moving (* 0.008 (Math/sin (/ now 85.0))) 0.0)
+                       (if (pos? reload) (* 0.30 (Math/sin (* Math/PI (/ reload 1200.0)))) 0.0)
+                       (< age 53))]
+    (.drawImage ^Graphics2D g image 0 0 nil)))
 
-(defn draw [^Graphics2D g {:keys [rows phase wins losses players online aim beams log]} now]
-  (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
-  (box g ink 0 0 920 752)
-  (terrain g rows)
-  (let [[_ x y hp] (first players) bots (count (filter #(pos? (last %)) (rest players)))
-        match (= 3 (max wins losses))]
-    (label g mint 23 25 35 "SECTOR  07")
-    (label g muted 11 26 55 "АРЕНА   /   ДО 3 ПОБЕД")
-    (label g mint 14 330 43 "ВЫ")
-    (center g white 30 49 (str wins "   :   " losses))
-    (label g red 14 538 43 "БОТЫ")
-    (label g muted 12 739 29 "В СТРОЮ")
-    (doseq [i (range 3)] (box g (if (< i bots) red "344552") (+ 740 (* i 45)) 40 38 10))
-    (doseq [p players] (avatar g p (if (= "you" (first p)) aim [(px x) (py y)])))
-    (doseq [[t id a b u v hit] beams :when (< (- now t) 125)]
-      (.setStroke g (BasicStroke. 3.0))
-      (.setColor g (color (if (= id "you") mint red)))
-      (.drawLine g (px a) (py b) (px u) (py v))
-      (circle g white (px u) (py v) (if (= hit "-") 3 9)))
-    (label g mint 18 24 708 (str "HP   " (or hp 0)))
-    (doseq [i (range 10)] (box g (if (< (* 10 i) (or hp 0)) mint "344552") (+ 25 (* 18 i)) 720 15 6))
-    (label g white 13 238 706 "WASD   движение      ЛКМ   огонь      P   пауза      Enter   команда")
-    (label g muted 13 238 730 (apply str (take 75 (str/join "    " log))))
-    (when (or (not= phase "live") (< online 4))
-      (.setColor g (Color. 6 13 21 148)) (.fillRect g 0 76 920 600)
-      (box g ink 188 284 544 182)
-      (box g mint 188 284 544 4)
-      (center g muted 13 321 (str "ОДИНОЧНАЯ ИГРА     /     PROLOG    " (max 0 (dec online)) " ИЗ 3"))
-      (center g white 32 369
-              (cond (< online 4) "Ждём ботов"
-                    (= phase "won") (if match "Матч выигран" "Раунд выигран")
-                    (= phase "lost") (if match "Матч проигран" "Раунд проигран")
-                    (= phase "paused") "Пауза"
-                    :else "Вы против трёх ботов"))
-      (center g mint 16 418
-              (cond (< online 4) "Проверьте запуск SWI-Prolog в терминале"
-                    (= phase "paused") "P    /    Продолжить"
-                    match "ПРОБЕЛ    /    Новый матч"
-                    :else "ПРОБЕЛ    /    Начать раунд")))))
+(defn hud [^Graphics2D g {:keys [rows players pos yaw wins losses beams gear locked mute]} now]
+  (let [[_ x y hp] (first players) slot (:slot gear 1) gun (game/guns slot)
+        c (if (= slot 1) mint "FFAC5B")
+        hit (some (fn [[t id _ _ _ _ victim]]
+                    (and (= id "you") (not= "-" victim) (< (- now t) 140))) beams)
+        hurt (some #(and (= "you" (last %)) (< (- now (first %)) 240)) beams)]
+    (when hurt
+      (.setColor g (Color. 255 40 14 48)) (.fillRect g 0 0 960 540)
+      (.setStroke g (BasicStroke. 14.0)) (.drawRect g 0 0 960 540))
+    (radar g rows players (or pos [x y]) yaw)
+    (when (or locked mute)
+      (box g glass 20 123 150 20)
+      (label g mint 10 26 137 (str (when locked "M  ЗАХВАТ  ") (when mute "V  БЕЗ ЗВУКА"))))
+    (box g glass 373 18 214 48)
+    (box g mint 373 18 4 48) (box g red 583 18 4 48)
+    (label g mint 24 397 50 wins)
+    (center g white 12 47 (str "РАУНД  0" (+ 1 wins losses)))
+    (label g red 24 546 50 losses)
+    (doseq [[i [id _ _ health]] (map-indexed vector (rest players))]
+      (let [a (+ 732 (* 69 i))]
+        (box g glass a 20 62 32)
+        (label g (if (pos? health) white muted) 12 (+ a 15) 40 (str/upper-case id))
+        (box g red a 49 (* 62 (/ health 50.0)) 3)))
+    (doseq [[x y w h] [[466 269 9 2] [485 269 9 2] [479 256 2 9] [479 275 2 9] [479 269 2 2]]]
+      (box g ink (dec x) (dec y) (+ w 2) (+ h 2)) (box g white x y w h))
+    (when hit
+      (.setColor g (color red)) (.setStroke g (BasicStroke. 3.0))
+      (doseq [i [-1 1] j [-1 1]]
+        (.drawLine g (+ 480 (* 5 i)) (+ 270 (* 5 j)) (+ 480 (* 12 i)) (+ 270 (* 12 j)))))
+    (box g glass 20 455 177 65)
+    (box g mint 34 478 20 6) (box g mint 41 471 6 20)
+    (label g white 26 65 490 hp)
+    (label g muted 12 134 487 "HP")
+    (box g "475164" 34 501 148 5)
+    (box g (if (< hp 30) red mint) 34 501 (* 1.48 hp) 5)
+    (box g glass 747 455 193 65)
+    (label g c 14 761 481 (:name gun))
+    (label g muted 11 761 503 "АВТО")
+    (label g white 31 846 499 (:ammo gear 30))
+    (label g muted 13 894 498 (str "/ " (:size gun)))
+    (when (> (:reload gear 0) now)
+      (box g glass 391 347 178 31)
+      (center g white 12 367 "ПЕРЕЗАРЯДКА")
+      (box g c 391 375 (* 178 (- 1 (/ (- (:reload gear) now) 1200.0))) 3))))
+
+(defn menu [^Graphics2D g phase online wins losses]
+  (.setPaint g (GradientPaint. 0.0 0.0 (Color. 6 10 26 252) 735.0 0.0 (Color. 6 10 26 0)))
+  (.fillRect g 0 0 960 540)
+  (let [match (= (max wins losses) 3)
+        title (case phase "won" (if match "ПОБЕДА" "РАУНД ВАШ")
+                          "lost" (if match "ПОРАЖЕНИЕ" "РАУНД ПРОИГРАН")
+                          "paused" "ПАУЗА" "SECTOR")]
+    (box g mint 48 109 34 4)
+    (label g mint 13 94 116 "ГРУЗОВОЙ ПОРТ    /    1 × 3")
+    (label g white (if (> (count title) 7) 39 74) 43 198 title)
+    (if (= title "SECTOR")
+      (label g mint 74 365 198 "07")
+      (label g white 21 49 233 (str "СЧЁТ   " wins "   /   " losses)))
+    (box g mint 49 261 337 49)
+    (label g ink 15 67 292
+           (cond (< online 4) (str "ПОДКЛЮЧЕНИЕ БОТОВ    " (max 0 (dec online)) " / 3")
+                 (= phase "paused") "P    /    ПРОДОЛЖИТЬ"
+                 match "ПРОБЕЛ    /    НОВЫЙ МАТЧ"
+                 :else "ПРОБЕЛ    /    НАЧАТЬ РАУНД"))
+    (doseq [[i s] (map-indexed vector ["WASD   движение     •     Мышь   обзор"
+                                      "ЛКМ   огонь     •     R   перезарядка"
+                                      "1   VOLT     /     2   EMBER"
+                                      "P   пауза     •     Enter   чат"
+                                      "M   захват мыши     •     V   звук"])]
+      (label g white 14 50 (+ 355 (* 26 i)) s))))
+
+(defn draw [^Graphics2D g state now]
+  (let [{:keys [rows players phase online wins losses log] :as s}
+        (merge {:yaw 0.0 :pitch -0.035 :wins 0 :losses 0 :online 0} state)]
+    (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
+    (box g ink 0 0 960 540)
+    (when (and (seq rows) (seq players)) (scene g s now))
+    (if (and (= phase "live") (= online 4))
+      (hud g s now)
+      (menu g phase online wins losses))
+    (when (seq log)
+      (box g glass 203 477 535 43)
+      (doseq [[i msg] (map-indexed vector (take-last 3 log))]
+        (label g white 11 211 (+ 489 (* 13 i)) (apply str (take 72 msg)))))))
