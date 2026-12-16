@@ -1,5 +1,5 @@
 (ns arena.main
-  (:require [arena.sound :as sound] [arena.server :as net] [arena.view :as view] [clojure.string :as str])
+  (:require [arena.game :as game] [arena.sound :as sound] [arena.server :as net] [arena.view :as view] [clojure.string :as str])
   (:import [javax.swing JFrame JPanel SwingUtilities Timer JTextField BorderFactory]
            [java.awt Dimension BorderLayout Cursor Font]
            [java.awt.event KeyAdapter MouseAdapter FocusAdapter ActionListener]
@@ -14,6 +14,12 @@
         ["fox" "ivy" "max"]))
 
 (defn note [s msg] (update s :log #(vec (take-last 3 (conj % msg)))))
+(def empty-stats
+  {:shots 0
+   :hits 0
+   :kills 0
+   :damage-dealt 0
+   :damage-taken 0})
 (defn receive [s line now]
   (let [[kind a b c & more] (str/split line #" ")]
     (case kind
@@ -21,14 +27,48 @@
       "gear" (assoc s :gear {:slot (parse-long a) :ammo (parse-long b) :reload (parse-long c)})
       "map" (assoc s :rows (str/split a #"/"))
       "online" (assoc s :online (parse-long a))
-      "state" (assoc (if (and (= a "live") (#{"ready" "lost" "won"} (:phase s)))
-                       (assoc s :yaw 0.0 :pitch -0.035 :beams [] :held false) s) :phase a :wins (parse-long b) :losses (parse-long c)
-                     :players (mapv (fn [[id x y h]] [id (parse-long x) (parse-long y) (parse-long h)])
-                                    (partition 4 more)))
-      "beam" (let [[u v hit] more]
-               (update s :beams #(conj (vec (take-last 6 %))
-                                       [now a (parse-long b) (parse-long c) (parse-long u) (parse-long v) hit])))
-      "chat" (note s (str a " · " (str/join " " (concat [b c] more))))
+      "state" (let [wins (parse-long b)
+                    losses (parse-long c)
+                    players (mapv (fn [[id x y h]] [id (parse-long x) (parse-long y) (parse-long h)])
+                                  (partition 4 more))
+                    new-match? (and (= "live" a)
+                                    (= 3 (max (or (:wins s) 0) (or (:losses s) 0)))
+                                    (zero? wins) (zero? losses))]
+                (assoc (if (and (= a "live") (#{"ready" "lost" "won"} (:phase s)))
+                         (assoc s :yaw 0.0 :pitch -0.035 :beams [] :held false) s)
+                       :phase a :wins wins :losses losses :players players
+                       :stats (if new-match? empty-stats (or (:stats s) empty-stats))))
+      "beam" (let [[u v hit] more
+                   players (:players s)
+                   target-hp (some (fn [[id _ _ hp]] (when (= id hit) hp)) players)
+                   shooter-hp (some (fn [[id _ _ hp]] (when (= id "you") hp)) players)
+                   player-shot? (= a "you")
+                   successful-hit? (and player-shot? (not= hit "-"))
+                   damage (if player-shot? (:damage (game/guns (get-in s [:gear :slot] 1))) 12)
+                   stats (or (:stats s) empty-stats)
+                   stats (cond
+                           player-shot?
+                           (-> stats
+                               (update :shots inc)
+                               (cond-> successful-hit?
+                                 (update :hits inc)
+                                 successful-hit?
+                                 (update :damage-dealt + (min damage (or target-hp 0)))
+                                 (and successful-hit?
+                                      (<= (or target-hp 0) damage)
+                                      (pos? (or target-hp 0)))
+                                 (update :kills inc)))
+
+                           (= hit "you")
+                           (update stats :damage-taken + (min damage (or shooter-hp 0)))
+
+                           :else stats)]
+               (-> s
+                   (assoc :stats stats)
+                   (update :beams #(conj (vec (take-last 6 %))
+                                         [now a (parse-long b) (parse-long c) (parse-long u) (parse-long v) hit]))))
+      "chat" (let [msg (str a " · " (str/join " " (drop 2 (str/split line #" "))))]
+               (reduce note s (re-seq #".{1,72}(?: +|$)|.{72}" msg)))
       "error" (note s (subs line 6))
       s)))
 
@@ -96,6 +136,7 @@
     (doto panel
       (.setPreferredSize (Dimension. (int (* scale 960)) (int (* scale 540))))
       (.setFocusable true)
+      (.setFocusTraversalKeysEnabled false)
       (.setCursor (if (java.awt.GraphicsEnvironment/isHeadless)
                     (Cursor/getDefaultCursor)
                     (.createCustomCursor (java.awt.Toolkit/getDefaultToolkit)
@@ -110,6 +151,7 @@
               (when-not (some #{k} (:keys @state))
                 (vswap! state update :keys conj k)
                 (case k
+                  9 (vswap! state update :stats-visible not)
                   32 (send! "начать раунд")
                   77 (if @pointer (vswap! state update :locked not)
                          (vswap! state note "Захват недоступен. Используйте стрелки."))

@@ -7,6 +7,8 @@
 (defn play [s cmd t] (first (g/step s "you" (g/parse-command cmd) t)))
 (deftest rules
   (is (= live (play g/initial "Начать раунд!" 1)))
+  (is (= ["chat you Команды: начать раунд; иди вверх/вниз/влево/вправо; стреляй в X Y; покажи карту; покажи состояние; поставь на паузу; продолжить игру. Управление: WASD, ЛКМ — огонь, P — пауза, TAB — статистика, пробел — новый раунд."]
+         (second (g/step g/initial "you" (g/parse-command "помощь") 1))))
   (is (= live (play live "стреляй в 99 99" 1)))
   (is (= live (play live "иди в никуда" 1)))
   (let [left (play live "иди влево" 1)]
@@ -41,10 +43,10 @@
     (is (= 24 (get-in (play second-gun fire 200) [:actors "ivy" 2])))
     (is (= 17 (get-in (play second-gun fire 200) [:gear :ammo 2])))
     (is (= 0 (get-in (play (assoc-in target [:gear :ammo 1] 1) fire 200) [:gear :ammo 1]))))
-  (let [states (reductions #(play %1 "идти под углом 0" %2) live (range 0 2000 35))
+  (let [states (reductions #(play %1 "идти под углом 0" %2) live (range 0 4000 35))
         end (last states)]
-    (is (< 5.0 (first (:pos end)) 5.32))
-    (is (= [5 7 100] (get-in end [:actors "you"])))
+    (is (< 14.0 (first (:pos end)) 14.32))
+    (is (= [14 7 100] (get-in end [:actors "you"])))
     (is (every? #(= (g/cell (g/position %)) (subvec (get-in % [:actors "you"]) 0 2)) states)))
   (is (= ["идти под углом 9000" "огонь по прицелу 9000 0"]
          (last (app/input {:yaw (/ Math/PI 2) :pitch 0 :keys [87] :held true} 100)))))
@@ -62,6 +64,19 @@
       (is (not= (frame base) (frame (app/receive base "beam you 2 7 6 7 -" 980))))
       (is (not= (frame base) (frame (app/receive base "gear 1 4 1600" 999))))
       (finally (.dispose canvas)))))
+
+(deftest match-statistics
+  (let [players [["you" 2 7 100] ["fox" 20 2 50] ["ivy" 20 7 25] ["max" 20 12 0]]
+        base {:wins 0 :losses 0 :players players :gear {:slot 2} :stats app/empty-stats}
+        shot (app/receive base "beam you 2 7 20 7 ivy" 10)
+        stats (:stats shot)
+        next-state (app/receive shot "state live 0 0 you 2 7 100 fox 20 2 50 ivy 20 7 0 max 20 12 0" 11)
+        incoming (app/receive next-state "beam fox 20 2 2 7 you" 12)]
+    (is (= {:shots 1 :hits 1 :kills 1 :damage-dealt 25 :damage-taken 0} stats))
+    (is (= 12 (get-in incoming [:stats :damage-taken])))
+    (is (= 0 (get-in (app/receive (assoc base :wins 3)
+                                  "state live 0 0 you 2 7 100 fox 20 2 50 ivy 20 7 50 max 20 12 50" 13)
+                      [:stats :shots])))))
 
 (defn until [in pred]
   (let [limit (+ 18000 (System/currentTimeMillis))]

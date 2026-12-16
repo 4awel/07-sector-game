@@ -118,6 +118,23 @@
                                       "M   захват мыши     •     V   звук"])]
       (label g white 14 50 (+ 355 (* 26 i)) s))))
 
+(defn stats-panel [^Graphics2D g {:keys [shots hits kills damage-dealt damage-taken]}]
+  (let [accuracy (if (pos? shots) (int (Math/round (* 100.0 (/ hits shots)))) 0)
+        rows [["ВЫСТРЕЛЫ" shots]
+              ["ПОПАДАНИЯ" hits]
+              ["ТОЧНОСТЬ" (str accuracy "%")]
+              ["УНИЧТОЖЕНО БОТОВ" kills]
+              ["НАНЕСЕНО УРОНА" damage-dealt]
+              ["ПОЛУЧЕНО УРОНА" damage-taken]]]
+    (.setColor g (Color. 6 13 21 238)) (.fillRoundRect g 285 75 390 390 14 14)
+    (box g mint 285 75 390 4)
+    (center g mint 21 117 "СТАТИСТИКА МАТЧА")
+    (doseq [[i [caption value]] (map-indexed vector rows)
+            :let [y (+ 159 (* i 43))]]
+      (label g muted 13 300 y caption)
+      (label g white 18 570 y value))
+    (center g muted 11 436 "TAB  /  ЗАКРЫТЬ")))
+
 (defn draw [^Graphics2D g state now]
   (let [{:keys [rows players phase online wins losses log] :as s}
         (merge {:yaw 0.0 :pitch -0.035 :wins 0 :losses 0 :online 0} state)]
@@ -127,6 +144,7 @@
     (if (and (= phase "live") (= online 4))
       (hud g s now)
       (menu g phase online wins losses))
+    (when (and (:stats-visible s) (:stats s)) (stats-panel g (:stats s)))
     (when (seq log)
       (box g glass 203 477 535 43)
       (doseq [[i msg] (map-indexed vector (take-last 3 log))]
