@@ -1,4 +1,4 @@
-(ns arena.view
+  (ns arena.view
   (:require [arena.game :as game] [clojure.string :as str])
   (:import [arena Renderer] [java.awt Color Font BasicStroke RenderingHints Graphics2D GradientPaint]))
 
@@ -47,8 +47,30 @@
                        (< age 53))]
     (.drawImage ^Graphics2D g image 0 0 nil)))
 
+(defn round-label [phase wins losses]
+  ;; Сервер уже увеличил счёт, если раунд закончился.
+  (let [finished? (#{"won" "lost"} phase)]
+    (format "РАУНД  %02d" (+ wins losses (if finished? 0 1)))))
+
+(defn hp-color [hp]
+  (cond (< hp 25) "FF5058"
+        (< hp 50) "FFD34E"
+        :else "55ED91"))
+
+(defn critical-frame [^Graphics2D g now]
+  (let [alpha (int (+ 112 (* 28 (Math/sin (/ now 285.0)))))
+        edge (Color. 244 18 42 alpha)
+        clear (Color. 244 18 42 0)]
+    (doseq [[x y dx dy w h] [[0 0 60 0 60 540] [960 0 -60 0 60 540]
+                             [0 0 0 60 960 60] [0 540 0 -60 960 60]]]
+      (.setPaint g (GradientPaint. (float x) (float y) edge
+                                   (float (+ x dx)) (float (+ y dy)) clear))
+      (.fillRect g (min x (+ x dx)) (min y (+ y dy)) w h))
+    (doseq [[x y w h] [[0 0 960 4] [0 536 960 4] [0 0 4 540] [956 0 4 540]]]
+      (box g "FF3245" x y w h))))
 (defn hud [^Graphics2D g {:keys [rows players pos yaw wins losses beams gear locked mute]} now]
   (let [[_ x y hp] (first players) slot (:slot gear 1) gun (game/guns slot)
+        health-color (hp-color hp)
         c (if (= slot 1) mint "FFAC5B")
         hit (some (fn [[t id _ _ _ _ victim]]
                     (and (= id "you") (not= "-" victim) (< (- now t) 140))) beams)
@@ -56,6 +78,7 @@
     (when hurt
       (.setColor g (Color. 255 40 14 48)) (.fillRect g 0 0 960 540)
       (.setStroke g (BasicStroke. 14.0)) (.drawRect g 0 0 960 540))
+    (when (< hp 25) (critical-frame g now))
     (radar g rows players (or pos [x y]) yaw)
     (when (or locked mute)
       (box g glass 20 123 150 20)
@@ -63,7 +86,7 @@
     (box g glass 373 18 214 48)
     (box g mint 373 18 4 48) (box g red 583 18 4 48)
     (label g mint 24 397 50 wins)
-    (center g white 12 47 (str "РАУНД  0" (+ 1 wins losses)))
+    (center g white 14 47 (round-label "live" wins losses))
     (label g red 24 546 50 losses)
     (doseq [[i [id _ _ health]] (map-indexed vector (rest players))]
       (let [a (+ 732 (* 69 i))]
@@ -77,11 +100,11 @@
       (doseq [i [-1 1] j [-1 1]]
         (.drawLine g (+ 480 (* 5 i)) (+ 270 (* 5 j)) (+ 480 (* 12 i)) (+ 270 (* 12 j)))))
     (box g glass 20 455 177 65)
-    (box g mint 34 478 20 6) (box g mint 41 471 6 20)
-    (label g white 26 65 490 hp)
+    (box g health-color 34 478 20 6) (box g health-color 41 471 6 20)
+    (label g health-color 26 65 490 hp)
     (label g muted 12 134 487 "HP")
     (box g "475164" 34 501 148 5)
-    (box g (if (< hp 30) red mint) 34 501 (* 1.48 hp) 5)
+    (box g health-color 34 501 (Math/round (* 1.48 hp)) 5)
     (box g glass 747 455 193 65)
     (label g c 14 761 481 (:name gun))
     (label g muted 11 761 503 "АВТО")
@@ -92,24 +115,52 @@
       (center g white 12 367 "ПЕРЕЗАРЯДКА")
       (box g c 391 375 (* 178 (- 1 (/ (- (:reload gear) now) 1200.0))) 3))))
 
+(defn result-screen [^Graphics2D g phase online wins losses]
+  (let [won? (= phase "won")
+        match? (= 3 (max wins losses))
+        accent (if won? mint red)
+        tint (if won? (Color. 5 87 76 185) (Color. 129 30 43 185))
+        title (if match? (if won? "ПОБЕДА" "ПОРАЖЕНИЕ")
+                         (if won? "РАУНД ВЫИГРАН" "РАУНД ПРОИГРАН"))]
+    (box g (Color. 5 10 23 166) 0 0 960 540)
+    (.setPaint g (GradientPaint. 0.0 86.0 tint 0.0 365.0 (Color. 6 12 27 230)))
+    (.fillRect g 0 86 960 279)
+    ;; Двойная нашивка направлена вверх при победе и вниз при поражении.
+    (doseq [y [82 96]]
+      (let [dy (if won? -13 13)]
+        (.setColor g (color accent))
+        (.fillPolygon g (int-array [449 480 511 511 480 449])
+                      (int-array [y (+ y dy) y (+ y 😍 (+ y dy 😍 (+ y 8)]) 6)))
+    (center g accent 14 148 (str (round-label phase wins losses)
+                                 (when match? "    /    ИТОГ МАТЧА")))
+    (center g white (if match? 62 48) 216 title)
+    (box g accent 430 238 100 3)
+    (center g white 42 310 (str wins "   :   " losses))
+    (label g mint 16 302 302 "ВЫ")
+    (label g red 16 596 302 "БОТЫ")
+    (doseq [i (range 3)]
+      (box g (if (< i wins) mint "465061") (+ 270 (* i 33)) 320 28 5)
+      (box g (if (< i losses) red "465061") (+ 596 (* i 33)) 320 28 5))
+    (box g accent 300 387 360 46)
+    (center g ink 15 416
+            (cond (< online 4) "ЖДЁМ ПОДКЛЮЧЕНИЯ БОТОВ"
+                  match? "ПРОБЕЛ    /    НОВЫЙ МАТЧ"
+                  :else "ПРОБЕЛ    /    СЛЕДУЮЩИЙ РАУНД"))
+    (center g white 12 458 "TAB    /    СТАТИСТИКА МАТЧА")))
 (defn menu [^Graphics2D g phase online wins losses]
   (.setPaint g (GradientPaint. 0.0 0.0 (Color. 6 10 26 252) 735.0 0.0 (Color. 6 10 26 0)))
   (.fillRect g 0 0 960 540)
-  (let [match (= (max wins losses) 3)
-        title (case phase "won" (if match "ПОБЕДА" "РАУНД ВАШ")
-                          "lost" (if match "ПОРАЖЕНИЕ" "РАУНД ПРОИГРАН")
-                          "paused" "ПАУЗА" "SECTOR")]
+  (let [title (if (= phase "paused") "ПАУЗА" "SECTOR")]
     (box g mint 48 109 34 4)
     (label g mint 13 94 116 "ГРУЗОВОЙ ПОРТ    /    1 × 3")
-    (label g white (if (> (count title) 7) 39 74) 43 198 title)
+    (label g white 74 43 198 title)
     (if (= title "SECTOR")
       (label g mint 74 365 198 "07")
-      (label g white 21 49 233 (str "СЧЁТ   " wins "   /   " losses)))
+      (label g white 18 49 233 (str (round-label phase wins losses) "    •    " wins " : " losses)))
     (box g mint 49 261 337 49)
     (label g ink 15 67 292
            (cond (< online 4) (str "ПОДКЛЮЧЕНИЕ БОТОВ    " (max 0 (dec online)) " / 3")
                  (= phase "paused") "P    /    ПРОДОЛЖИТЬ"
-                 match "ПРОБЕЛ    /    НОВЫЙ МАТЧ"
                  :else "ПРОБЕЛ    /    НАЧАТЬ РАУНД"))
     (doseq [[i s] (map-indexed vector ["WASD   движение     •     Мышь   обзор"
                                       "ЛКМ   огонь     •     R   перезарядка"
@@ -141,9 +192,10 @@
     (.setRenderingHint g RenderingHints/KEY_ANTIALIASING RenderingHints/VALUE_ANTIALIAS_ON)
     (box g ink 0 0 960 540)
     (when (and (seq rows) (seq players)) (scene g s now))
-    (if (and (= phase "live") (= online 4))
-      (hud g s now)
-      (menu g phase online wins losses))
+    (cond
+      (and (= phase "live") (= online 4)) (hud g s now)
+      (#{"won" "lost"} phase) (result-screen g phase online wins losses)
+      :else (menu g phase online wins losses))
     (when (and (:stats-visible s) (:stats s)) (stats-panel g (:stats s)))
     (when (seq log)
       (box g glass 203 477 535 43)
